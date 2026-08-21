@@ -12,11 +12,13 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 export function DoctorPortal() {
   const { user } = useAuth();
-  const [tab, setTab] = useState<'appointments' | 'schedule'>('appointments');
+  const [tab, setTab] = useState<'appointments' | 'schedule' | 'calendar'>('appointments');
   
   const [profile, setProfile] = useState<DoctorProfile | null>(null);
   const [leaveDays, setLeaveDays] = useState<LeaveDay[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [calendarStatus, setCalendarStatus] = useState<{ connected: boolean; provider: string | null } | null>(null);
+  const [calendarActionLoading, setCalendarActionLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState<{ type: 'info' | 'success' | 'warning' | 'error'; message: string } | null>(null);
 
@@ -27,19 +29,60 @@ export function DoctorPortal() {
   const fetchDoctorData = useCallback(async () => {
     try {
       setLoading(true);
-      const [doctorData, appointmentData] = await Promise.all([
+      const [doctorData, appointmentData, calData] = await Promise.all([
         apiRequest<{ doctor: DoctorProfile; leaveDays: LeaveDay[] }>('/doctor/me'),
         apiRequest<{ appointments: Appointment[] }>('/appointments'),
+        apiRequest<{ connected: boolean; provider: string | null }>('/calendar/status').catch(() => ({ connected: false, provider: null })),
       ]);
       setProfile(doctorData.doctor);
       setLeaveDays(doctorData.leaveDays || []);
       setAppointments(appointmentData.appointments || []);
+      setCalendarStatus(calData);
     } catch (err: any) {
       setAlert({ type: 'error', message: err.message || 'Failed to load doctor dashboard data' });
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleConnectMockCalendar = async () => {
+    try {
+      setCalendarActionLoading(true);
+      await apiRequest('/calendar/connect-mock', { method: 'POST' });
+      setAlert({ type: 'success', message: 'Mock Google Calendar connected successfully for demonstrations.' });
+      setCalendarStatus({ connected: true, provider: 'mock' });
+    } catch (err: any) {
+      setAlert({ type: 'error', message: err.message || 'Failed to connect mock calendar' });
+    } finally {
+      setCalendarActionLoading(false);
+    }
+  };
+
+  const handleConnectGoogleCalendar = async () => {
+    try {
+      setCalendarActionLoading(true);
+      const data = await apiRequest<{ url: string }>('/calendar/oauth/url');
+      if (data.url) {
+        window.location.href = data.url;
+      }
+    } catch (err: any) {
+      setAlert({ type: 'error', message: err.message || 'Failed to initiate Google OAuth flow' });
+      setCalendarActionLoading(false);
+    }
+  };
+
+  const handleDisconnectCalendar = async () => {
+    try {
+      setCalendarActionLoading(true);
+      await apiRequest('/calendar/disconnect', { method: 'POST' });
+      setAlert({ type: 'info', message: 'Calendar synchronization disconnected.' });
+      setCalendarStatus({ connected: false, provider: null });
+    } catch (err: any) {
+      setAlert({ type: 'error', message: err.message || 'Failed to disconnect calendar' });
+    } finally {
+      setCalendarActionLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchDoctorData();
@@ -122,6 +165,16 @@ export function DoctorPortal() {
           }`}
         >
           Working Hours & Leave Schedule
+        </button>
+        <button
+          onClick={() => setTab('calendar')}
+          className={`pb-3 text-sm font-semibold transition cursor-pointer border-b-2 flex items-center gap-1.5 ${
+            tab === 'calendar'
+              ? 'border-sky-700 text-sky-800'
+              : 'border-transparent text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <span>📅</span> Calendar Sync {calendarStatus?.connected ? '(Connected)' : ''}
         </button>
       </div>
 
@@ -215,7 +268,7 @@ export function DoctorPortal() {
             </div>
           )}
         </div>
-      ) : (
+      ) : tab === 'schedule' ? (
         /* SCHEDULE TAB */
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           {/* Working Hours */}
@@ -281,6 +334,74 @@ export function DoctorPortal() {
             )}
           </div>
         </div>
+      ) : (
+        /* CALENDAR TAB */
+        <div className="max-w-2xl bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs">
+          <div className="flex items-start justify-between gap-4 mb-6">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <span>📅</span> Google Calendar Synchronization
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Synchronize confirmed CareSync consultations to your personal or clinical calendar in real-time.
+              </p>
+            </div>
+            {calendarStatus?.connected ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <span className="w-2 h-2 rounded-full bg-emerald-600"></span> Connected ({calendarStatus.provider})
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                <span className="w-2 h-2 rounded-full bg-slate-400"></span> Not Connected
+              </span>
+            )}
+          </div>
+
+          <div className="bg-slate-50 rounded-xl p-5 border border-slate-200 space-y-4 mb-6">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">How Synchronization Works</h3>
+            <ul className="text-xs text-slate-600 space-y-2 list-disc pl-4">
+              <li>Appointments are synchronized <strong>asynchronously</strong> via background queue (never blocks booking).</li>
+              <li>Cancelled appointments are automatically marked as cancelled or removed from your calendar.</li>
+              <li><strong>Privacy Guarantee:</strong> Symptoms, diagnosis notes, and AI clinical context are <em>never</em> sent to external calendar payloads.</li>
+              <li>Tokens are encrypted at rest using industry-standard authenticated encryption (AES-256-GCM).</li>
+            </ul>
+          </div>
+
+          <div className="flex flex-wrap gap-4 items-center">
+            {calendarStatus?.connected ? (
+              <button
+                onClick={handleDisconnectCalendar}
+                disabled={calendarActionLoading}
+                className="px-4 py-2 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-xs font-semibold rounded-lg transition cursor-pointer disabled:opacity-50"
+              >
+                {calendarActionLoading ? 'Disconnecting...' : 'Disconnect Calendar'}
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={handleConnectMockCalendar}
+                  disabled={calendarActionLoading}
+                  className="px-4 py-2 bg-sky-800 hover:bg-sky-900 text-white text-xs font-semibold rounded-lg transition shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                >
+                  <span>⚡</span> {calendarActionLoading ? 'Connecting...' : 'Connect Mock Calendar (Offline Demo)'}
+                </button>
+                <button
+                  onClick={handleConnectGoogleCalendar}
+                  disabled={calendarActionLoading}
+                  className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                  </svg>
+                  Connect Real Google Calendar
+                </button>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* APPOINTMENT DETAILS MODAL */}
@@ -294,6 +415,16 @@ export function DoctorPortal() {
             <div className="flex justify-between pb-3 border-b border-slate-100">
               <span className="text-slate-500">Status:</span>
               <StatusBadge status={activeAppointment.status} />
+            </div>
+            <div className="flex justify-between pb-3 border-b border-slate-100">
+              <span className="text-slate-500">Calendar Sync:</span>
+              {activeAppointment.calendarEventId ? (
+                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
+                  Synced ({activeAppointment.calendarEventId})
+                </span>
+              ) : (
+                <span className="text-xs text-slate-400">Not Synced</span>
+              )}
             </div>
             <div className="flex justify-between pb-3 border-b border-slate-100">
               <span className="text-slate-500">Patient Name:</span>

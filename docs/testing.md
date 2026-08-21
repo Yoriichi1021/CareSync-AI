@@ -59,7 +59,21 @@
    - Data isolation: unauthorized users receive HTTP 403 on `/api/appointments/:id/notifications`.
    - Failure isolation: appointment creation and cancellation succeed independently of email provider availability.
 
-8. **Real 10-Request Concurrency Test**:
+8. **Google Calendar & OAuth 2.0 Integration (Phase 5)**:
+   - Doctor connects mock calendar provider (`POST /api/calendar/connect-mock`) for zero-credential offline evaluation.
+   - Status endpoint (`GET /api/calendar/status`) accurately reflects provider and connection state.
+   - Server-side OAuth state generation (`GET /api/calendar/oauth/url`) stores signed state in Redis with 10-minute TTL.
+   - Invalid and expired OAuth states rejected with HTTP 400.
+   - Server-side token exchange encrypts credentials using AES-256-GCM authenticated encryption prior to database storage.
+   - Booking enqueues deterministic calendar creation job (`calendar-create-<appointmentId>`).
+   - Worker processes event creation, updates `Appointment.calendarEventId`, and creates `CalendarEvent` record.
+   - Idempotency verification: repeated execution does not duplicate calendar events.
+   - Cancellation enqueues deterministic cancellation job (`calendar-cancel-<appointmentId>`) and marks `CalendarEvent` as `CANCELLED`.
+   - Disconnect flow (`POST /api/calendar/disconnect`) clears stored credentials while preserving local CareSync appointment history.
+   - Privacy guarantee: symptoms and AI context are strictly excluded from external calendar event descriptions.
+   - Failure isolation: calendar provider failures or API outages never invalidate or roll back CareSync appointments.
+
+9. **Real 10-Request Concurrency Test**:
    - 10 simultaneous HTTP requests (`Promise.all`) attempt to confirm an appointment for the exact same doctor and slot timestamp.
    - **Result**: Exactly 1 request succeeds (HTTP 201).
    - **Conflicts**: 9 concurrent requests are rejected (HTTP 409).

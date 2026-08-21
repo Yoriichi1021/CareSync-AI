@@ -25,13 +25,20 @@ In separate terminals:
    - Notification worker delivers **APPOINTMENT_CONFIRMED** email.
    - Notification worker schedules **APPOINTMENT_REMINDER** for the appointment.
 
-## 4. Doctor Clinical Context Review Flow
-1. Log in as doctor (`doctor@caresync.test`).
-2. Open the consultation from the dashboard.
-3. Review the **"AI-Generated Clinical Context"** section: Intake Summary, Reported Symptoms, Urgency Assessment, and Suggested Questions for Clinician Review.
+## 4. Doctor Clinical Review & Google Calendar Sync Flow
+1. Log in as doctor (`doctor@caresync.test` / `DoctorPass123!`).
+2. Switch to the **"Calendar Sync"** tab.
+3. Click **"Connect Mock Calendar"** (or "Connect Real Google Calendar" if credentials are provided).
+4. Observe the status transitions to **"Connected (mock)"**.
+5. Book a new appointment as a patient.
+6. In the worker terminal, observe the `caresync-calendar` worker creating the calendar event (`mock-cal-event-<id>`).
+7. In the Doctor Portal appointment details modal, observe **"Calendar Sync: Synced"** with the external event ID.
+8. Cancel the appointment.
+9. In the worker terminal, observe the calendar worker deleting / cancelling the external calendar event.
+10. Click **"Disconnect Calendar"** to clear stored tokens. Local CareSync appointments remain preserved.
 
 ## 5. Cancellation & Cancelled Reminder Safety Flow
-1. Cancel the appointment from the patient portal or doctor dashboard.
+1. Cancel an appointment from the patient portal or doctor dashboard.
 2. In the worker terminal, observe the **APPOINTMENT_CANCELLED** notification dispatched.
 3. When the reminder job is evaluated, observe that the worker skips the reminder because the appointment is cancelled.
 
@@ -40,4 +47,6 @@ Run the end-to-end integration and concurrency suite:
 ```bash
 npm test --workspace=backend
 npm test --workspace=worker
+npm run typecheck
+npm run build
 ```

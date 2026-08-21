@@ -48,6 +48,12 @@ export interface PreVisitSummary {
   generatedAt?: string;
 }
 
+export interface CalendarStatus {
+  connected: boolean;
+  provider: 'mock' | 'google' | null;
+  updatedAt?: string | null;
+}
+
 export interface Appointment {
   id: string;
   doctorId: string;
@@ -58,6 +64,11 @@ export interface Appointment {
   symptoms: string;
   preVisitStatus?: 'NOT_REQUESTED' | 'PENDING' | 'SUCCEEDED' | 'FAILED';
   preVisitSummary?: PreVisitSummary | null;
+  calendarEventId?: string | null;
+  calendarEvent?: {
+    status: string;
+    provider: string;
+  } | null;
   doctor?: {
     id: string;
     fullName: string;

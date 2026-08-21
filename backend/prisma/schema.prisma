@@ -105,6 +105,7 @@ model Appointment {
   doctor DoctorProfile @relation(fields: [doctorId], references: [id])
   jobLogs JobLog[]
   notifications Notification[]
+  calendarEvent CalendarEvent?
   @@index([patientId, startsAt])
   @@index([doctorId, startsAt])
   @@unique([patientId, idempotencyKey])
@@ -141,6 +142,22 @@ model CalendarIntegration {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+}
+
+model CalendarEvent {
+  id String @id @default(uuid()) @db.Uuid
+  appointmentId String @unique @db.Uuid
+  doctorId String @db.Uuid
+  externalEventId String?
+  provider String @default("mock")
+  status String @default("SYNCED")
+  lastSyncAt DateTime @default(now())
+  errorMessage String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  @@index([doctorId])
+  @@index([appointmentId])
 }
 model JobLog {
   id String @id @default(uuid()) @db.Uuid

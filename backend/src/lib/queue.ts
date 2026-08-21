@@ -9,15 +9,13 @@ export const queueConnection = new Redis(env.REDIS_URL, {
 
 export const AI_QUEUE_NAME = 'ai-clinical-context';
 export const NOTIFICATION_QUEUE_NAME = 'caresync-notifications';
+export const CALENDAR_QUEUE_NAME = 'caresync-calendar';
 
 export const aiQueue = new Queue(AI_QUEUE_NAME, {
   connection: queueConnection,
   defaultJobOptions: {
     attempts: 3,
-    backoff: {
-      type: 'exponential',
-      delay: 1000,
-    },
+    backoff: { type: 'exponential', delay: 1000 },
     removeOnComplete: true,
     removeOnFail: false,
   },
@@ -27,10 +25,17 @@ export const notificationQueue = new Queue(NOTIFICATION_QUEUE_NAME, {
   connection: queueConnection,
   defaultJobOptions: {
     attempts: 3,
-    backoff: {
-      type: 'exponential',
-      delay: 1000,
-    },
+    backoff: { type: 'exponential', delay: 1000 },
+    removeOnComplete: true,
+    removeOnFail: false,
+  },
+});
+
+export const calendarQueue = new Queue(CALENDAR_QUEUE_NAME, {
+  connection: queueConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 1000 },
     removeOnComplete: true,
     removeOnFail: false,
   },
@@ -98,6 +103,41 @@ export async function scheduleAppointmentReminder(
     return true;
   } catch (error) {
     console.error('Failed to schedule appointment reminder:', error);
+    return false;
+  }
+}
+
+export async function enqueueCalendarCreate(
+  appointmentId: string,
+  doctorId: string
+): Promise<boolean> {
+  try {
+    await calendarQueue.add(
+      'sync-create-event',
+      { appointmentId, doctorId, type: 'CALENDAR_CREATE' },
+      { jobId: `calendar-create-${appointmentId}` }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to enqueue calendar create job:', error);
+    return false;
+  }
+}
+
+export async function enqueueCalendarCancel(
+  appointmentId: string,
+  doctorId: string,
+  externalEventId?: string
+): Promise<boolean> {
+  try {
+    await calendarQueue.add(
+      'sync-cancel-event',
+      { appointmentId, doctorId, type: 'CALENDAR_CANCEL', externalEventId },
+      { jobId: `calendar-cancel-${appointmentId}` }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to enqueue calendar cancel job:', error);
     return false;
   }
 }

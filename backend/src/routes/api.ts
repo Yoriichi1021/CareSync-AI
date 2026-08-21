@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { AppointmentStatus, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -8,14 +9,37 @@ import { ApiError, asyncRoute } from '../lib/api.js';
 import { clearSessionCookie, issueSession, requireAuth, requireRole, sessionCookie } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { assertBookable, parseDate, slotsFor, toMinutes, validDurations } from '../services/scheduling.js';
-import { enqueueAiClinicalContext, enqueueConfirmationNotification, enqueueCancellationNotification, scheduleAppointmentReminder } from '../lib/queue.js';
+import {
+  enqueueAiClinicalContext,
+  enqueueConfirmationNotification,
+  enqueueCancellationNotification,
+  scheduleAppointmentReminder,
+  enqueueCalendarCreate,
+  enqueueCalendarCancel,
+} from '../lib/queue.js';
+import { encryptToken } from '../lib/crypto.js';
+import { env } from '../config/env.js';
 
 const uuid = z.string().uuid(); const role = z.enum(['ADMIN', 'DOCTOR', 'PATIENT']);
 const credentials = z.object({ email: z.string().email().max(254).transform((value) => value.toLowerCase()), password: z.string().min(12).max(128) });
 const doctorInput = z.object({ fullName: z.string().trim().min(2).max(120), email: z.string().email().max(254).transform((value) => value.toLowerCase()), password: z.string().min(12).max(128), specialization: z.string().trim().min(2).max(100), bio: z.string().trim().max(1000).optional().nullable(), slotDurationMinutes: z.union([z.literal(15), z.literal(30), z.literal(60)]).default(30) });
 const hoursInput = z.array(z.object({ weekday: z.number().int().min(0).max(6), startTime: z.string(), endTime: z.string() })).min(1).max(7).superRefine((rows, context) => { const seen = new Set<number>(); for (const [index, row] of rows.entries()) { if (seen.has(row.weekday)) context.addIssue({ code: 'custom', message: 'Duplicate weekday.', path: [index, 'weekday'] }); seen.add(row.weekday); try { if (toMinutes(row.startTime) >= toMinutes(row.endTime)) context.addIssue({ code: 'custom', message: 'startTime must precede endTime.', path: [index] }); } catch { context.addIssue({ code: 'custom', message: 'Invalid time.', path: [index] }); } } });
 const publicDoctor = (doctor: any) => ({ id: doctor.id, fullName: doctor.user.fullName, specialization: doctor.specialization, bio: doctor.bio, slotDurationMinutes: doctor.slotDurationMinutes, workingHours: doctor.workingHours });
-const appointmentView = (appointment: any) => ({ id: appointment.id, doctorId: appointment.doctorId, patientId: appointment.patientId, startsAt: appointment.startsAt, endsAt: appointment.endsAt, status: appointment.status, symptoms: appointment.symptoms, preVisitStatus: appointment.preVisitStatus, preVisitSummary: appointment.preVisitSummary, doctor: appointment.doctor ? { id: appointment.doctor.id, fullName: appointment.doctor.user.fullName, specialization: appointment.doctor.specialization } : undefined, patient: appointment.patient ? { id: appointment.patient.id, fullName: appointment.patient.fullName, email: appointment.patient.email } : undefined });
+const appointmentView = (appointment: any) => ({
+  id: appointment.id,
+  doctorId: appointment.doctorId,
+  patientId: appointment.patientId,
+  startsAt: appointment.startsAt,
+  endsAt: appointment.endsAt,
+  status: appointment.status,
+  symptoms: appointment.symptoms,
+  preVisitStatus: appointment.preVisitStatus,
+  preVisitSummary: appointment.preVisitSummary,
+  calendarEventId: appointment.calendarEventId,
+  calendarEvent: appointment.calendarEvent ? { status: appointment.calendarEvent.status, provider: appointment.calendarEvent.provider } : undefined,
+  doctor: appointment.doctor ? { id: appointment.doctor.id, fullName: appointment.doctor.user.fullName, specialization: appointment.doctor.specialization } : undefined,
+  patient: appointment.patient ? { id: appointment.patient.id, fullName: appointment.patient.fullName, email: appointment.patient.email } : undefined,
+});
 const holdKey = (doctorId: string, startsAt: Date) => `slot_hold:${doctorId}:${startsAt.toISOString()}`;
 const audit = (actorId: string | undefined, action: string, entityType: string, entityId?: string) => prisma.auditLog.create({ data: { actorId, action, entityType, entityId } });
 
@@ -37,18 +61,122 @@ apiRouter.patch('/admin/doctors/:doctorId', requireAuth, requireRole('ADMIN'), a
 apiRouter.put('/admin/doctors/:doctorId/working-hours', requireAuth, requireRole('ADMIN'), asyncRoute(async (request, response) => { const doctorId = uuid.parse(request.params.doctorId); const workingHours = hoursInput.parse(request.body.workingHours); await prisma.$transaction(async (tx) => { const doctor = await tx.doctorProfile.findUnique({ where: { id: doctorId } }); if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor not found.'); await tx.workingHour.deleteMany({ where: { doctorId } }); await tx.workingHour.createMany({ data: workingHours.map((row) => ({ ...row, doctorId })) }); }); await audit(request.auth!.userId, 'WORKING_HOURS_UPDATE', 'DoctorProfile', doctorId); response.json({ workingHours }); }));
 apiRouter.put('/admin/doctors/:doctorId/leave-days', requireAuth, requireRole('ADMIN'), asyncRoute(async (request, response) => { const doctorId = uuid.parse(request.params.doctorId); const leaveDays = z.array(z.object({ leaveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(300).optional() })).max(365).parse(request.body.leaveDays); await prisma.$transaction(async (tx) => { const doctor = await tx.doctorProfile.findUnique({ where: { id: doctorId } }); if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor not found.'); await tx.leaveDay.deleteMany({ where: { doctorId } }); if (leaveDays.length) await tx.leaveDay.createMany({ data: leaveDays.map((item) => ({ doctorId, leaveDate: parseDate(item.leaveDate), reason: item.reason })) }); }); await audit(request.auth!.userId, 'LEAVE_DAYS_UPDATE', 'DoctorProfile', doctorId); response.json({ leaveDays }); }));
 
+// Calendar OAuth & Management
+apiRouter.get('/calendar/oauth/url', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+  const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
+  if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
+  const state = randomBytes(24).toString('hex');
+  await redis.set(`oauth_state:${state}`, JSON.stringify({ doctorId: doctor.id, userId: request.auth!.userId }), 'EX', 600);
+  const clientId = process.env.GOOGLE_CLIENT_ID || 'mock-google-client-id';
+  const redirectUri = `${env.FRONTEND_URL}/api/calendar/oauth/callback`;
+  const googleUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('https://www.googleapis.com/auth/calendar.events')}&access_type=offline&prompt=consent&state=${state}`;
+  response.json({ url: googleUrl, state, provider: process.env.CALENDAR_PROVIDER || 'mock' });
+}));
+
+apiRouter.get('/calendar/oauth/callback', asyncRoute(async (request, response) => {
+  const { code, state } = request.query as { code?: string; state?: string };
+  if (!state) throw new ApiError(400, 'INVALID_OAUTH_STATE', 'Missing OAuth state parameter.');
+  const rawState = await redis.get(`oauth_state:${state}`);
+  if (!rawState) throw new ApiError(400, 'INVALID_OAUTH_STATE', 'OAuth state is invalid or has expired.');
+  await redis.del(`oauth_state:${state}`);
+  const { doctorId } = JSON.parse(rawState);
+
+  if (!code) {
+    return response.redirect(`${env.FRONTEND_URL}/doctor?calendar=denied`);
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  let encryptedAccessToken: string | null = null;
+  let encryptedRefreshToken: string | null = null;
+  let expiresAt: Date | null = null;
+
+  if (clientId && clientSecret && code !== 'mock-code') {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: `${env.FRONTEND_URL}/api/calendar/oauth/callback`,
+      }).toString(),
+    });
+    if (!tokenRes.ok) {
+      throw new ApiError(400, 'OAUTH_EXCHANGE_FAILED', 'Failed to exchange Google OAuth code.');
+    }
+    const tokenData: any = await tokenRes.json();
+    if (tokenData.access_token) encryptedAccessToken = encryptToken(tokenData.access_token);
+    if (tokenData.refresh_token) encryptedRefreshToken = encryptToken(tokenData.refresh_token);
+    if (tokenData.expires_in) expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
+  }
+
+  await prisma.calendarIntegration.upsert({
+    where: { doctorId },
+    update: {
+      provider: clientId && clientSecret ? 'google' : 'mock',
+      encryptedAccessToken,
+      encryptedRefreshToken,
+      expiresAt,
+    },
+    create: {
+      doctorId,
+      provider: clientId && clientSecret ? 'google' : 'mock',
+      encryptedAccessToken,
+      encryptedRefreshToken,
+      expiresAt,
+    },
+  });
+
+  response.redirect(`${env.FRONTEND_URL}/doctor?calendar=connected`);
+}));
+
+apiRouter.post('/calendar/connect-mock', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+  const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
+  if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
+  const integration = await prisma.calendarIntegration.upsert({
+    where: { doctorId: doctor.id },
+    update: { provider: 'mock', encryptedAccessToken: null, encryptedRefreshToken: null, expiresAt: null },
+    create: { doctorId: doctor.id, provider: 'mock' },
+  });
+  await audit(request.auth!.userId, 'CALENDAR_CONNECT_MOCK', 'CalendarIntegration', integration.id);
+  response.json({ connected: true, provider: 'mock', integrationId: integration.id });
+}));
+
+apiRouter.post('/calendar/disconnect', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+  const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
+  if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
+  await prisma.calendarIntegration.deleteMany({ where: { doctorId: doctor.id } });
+  await audit(request.auth!.userId, 'CALENDAR_DISCONNECT', 'CalendarIntegration', doctor.id);
+  response.json({ connected: false });
+}));
+
+apiRouter.get('/calendar/status', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+  const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
+  if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
+  const integration = await prisma.calendarIntegration.findUnique({ where: { doctorId: doctor.id } });
+  response.json({
+    connected: !!integration,
+    provider: integration?.provider || null,
+    updatedAt: integration?.updatedAt || null,
+  });
+}));
+
 apiRouter.post('/appointments/hold', requireAuth, requireRole('PATIENT'), rateLimit('hold', 30, 300), asyncRoute(async (request, response) => { const input = z.object({ doctorId: uuid, startsAt: z.string().datetime() }).parse(request.body); const startsAt = new Date(input.startsAt); await assertBookable(prisma, input.doctorId, startsAt); const key = holdKey(input.doctorId, startsAt); const result = await redis.set(key, JSON.stringify({ patientId: request.auth!.userId }), 'EX', 300, 'NX'); if (result !== 'OK') throw new ApiError(409, 'SLOT_UNAVAILABLE', 'The selected slot is temporarily unavailable.'); await audit(request.auth!.userId, 'APPOINTMENT_HOLD', 'AppointmentSlot', key); response.status(201).json({ holdExpiresInSeconds: 300, doctorId: input.doctorId, startsAt }); }));
-apiRouter.post('/appointments', requireAuth, requireRole('PATIENT'), rateLimit('booking', 20, 300), asyncRoute(async (request, response) => { const input = z.object({ doctorId: uuid, startsAt: z.string().datetime(), symptoms: z.string().trim().min(1).max(4000), idempotencyKey: z.string().uuid() }).parse(request.body); const startsAt = new Date(input.startsAt); const existing = await prisma.appointment.findUnique({ where: { patientId_idempotencyKey: { patientId: request.auth!.userId, idempotencyKey: input.idempotencyKey } }, include: { doctor: { include: { user: true } } } }); if (existing) { if (existing.doctorId !== input.doctorId || existing.startsAt.getTime() !== startsAt.getTime()) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was used for a different request.'); return response.json({ appointment: appointmentView(existing), idempotent: true }); }
-  const key = holdKey(input.doctorId, startsAt); let appointment: any; try { appointment = await prisma.$transaction(async (tx) => { const rawHold = await redis.get(key); if (!rawHold || JSON.parse(rawHold).patientId !== request.auth!.userId) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'A valid hold for this slot is required.'); const { endsAt } = await assertBookable(tx, input.doctorId, startsAt); return tx.appointment.create({ data: { patientId: request.auth!.userId, doctorId: input.doctorId, startsAt, endsAt, symptoms: input.symptoms, idempotencyKey: input.idempotencyKey, preVisitStatus: 'PENDING' }, include: { doctor: { include: { user: true } } } }); }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') { const prior = await prisma.appointment.findUnique({ where: { patientId_idempotencyKey: { patientId: request.auth!.userId, idempotencyKey: input.idempotencyKey } }, include: { doctor: { include: { user: true } } } }); if (prior) return response.json({ appointment: appointmentView(prior), idempotent: true }); throw new ApiError(409, 'SLOT_UNAVAILABLE', 'The selected slot is unavailable.'); } throw error; }
+apiRouter.post('/appointments', requireAuth, requireRole('PATIENT'), rateLimit('booking', 20, 300), asyncRoute(async (request, response) => { const input = z.object({ doctorId: uuid, startsAt: z.string().datetime(), symptoms: z.string().trim().min(1).max(4000), idempotencyKey: z.string().uuid() }).parse(request.body); const startsAt = new Date(input.startsAt); const existing = await prisma.appointment.findUnique({ where: { patientId_idempotencyKey: { patientId: request.auth!.userId, idempotencyKey: input.idempotencyKey } }, include: { doctor: { include: { user: true } }, calendarEvent: true } }); if (existing) { if (existing.doctorId !== input.doctorId || existing.startsAt.getTime() !== startsAt.getTime()) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was used for a different request.'); return response.json({ appointment: appointmentView(existing), idempotent: true }); }
+  const key = holdKey(input.doctorId, startsAt); let appointment: any; try { appointment = await prisma.$transaction(async (tx) => { const rawHold = await redis.get(key); if (!rawHold || JSON.parse(rawHold).patientId !== request.auth!.userId) throw new ApiError(409, 'SLOT_UNAVAILABLE', 'A valid hold for this slot is required.'); const { endsAt } = await assertBookable(tx, input.doctorId, startsAt); return tx.appointment.create({ data: { patientId: request.auth!.userId, doctorId: input.doctorId, startsAt, endsAt, symptoms: input.symptoms, idempotencyKey: input.idempotencyKey, preVisitStatus: 'PENDING' }, include: { doctor: { include: { user: true } }, calendarEvent: true } }); }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') { const prior = await prisma.appointment.findUnique({ where: { patientId_idempotencyKey: { patientId: request.auth!.userId, idempotencyKey: input.idempotencyKey } }, include: { doctor: { include: { user: true } }, calendarEvent: true } }); if (prior) return response.json({ appointment: appointmentView(prior), idempotent: true }); throw new ApiError(409, 'SLOT_UNAVAILABLE', 'The selected slot is unavailable.'); } throw error; }
   await redis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end", 1, key, JSON.stringify({ patientId: request.auth!.userId })); await audit(request.auth!.userId, 'APPOINTMENT_CREATE', 'Appointment', appointment.id);
   await enqueueAiClinicalContext(appointment.id).catch((err) => console.error('AI queue enqueue error:', err));
   await enqueueConfirmationNotification(appointment.id).catch((err) => console.error('Confirmation notification enqueue error:', err));
   await scheduleAppointmentReminder(appointment.id, startsAt).catch((err) => console.error('Reminder schedule error:', err));
+  await enqueueCalendarCreate(appointment.id, input.doctorId).catch((err) => console.error('Calendar create enqueue error:', err));
   response.status(201).json({ appointment: appointmentView(appointment) }); }));
-apiRouter.get('/appointments', requireAuth, asyncRoute(async (request, response) => { const where = request.auth!.role === 'PATIENT' ? { patientId: request.auth!.userId } : request.auth!.role === 'DOCTOR' ? { doctor: { userId: request.auth!.userId } } : {}; const rows = await prisma.appointment.findMany({ where, include: { doctor: { include: { user: true } }, patient: true }, orderBy: { startsAt: 'asc' } }); response.json({ appointments: rows.map(appointmentView) }); }));
-apiRouter.get('/appointments/:appointmentId', requireAuth, asyncRoute(async (request, response) => { const item = await prisma.appointment.findUnique({ where: { id: uuid.parse(request.params.appointmentId) }, include: { doctor: { include: { user: true } }, patient: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to access this appointment.'); response.json({ appointment: appointmentView(item) }); }));
+apiRouter.get('/appointments', requireAuth, asyncRoute(async (request, response) => { const where = request.auth!.role === 'PATIENT' ? { patientId: request.auth!.userId } : request.auth!.role === 'DOCTOR' ? { doctor: { userId: request.auth!.userId } } : {}; const rows = await prisma.appointment.findMany({ where, include: { doctor: { include: { user: true } }, patient: true, calendarEvent: true }, orderBy: { startsAt: 'asc' } }); response.json({ appointments: rows.map(appointmentView) }); }));
+apiRouter.get('/appointments/:appointmentId', requireAuth, asyncRoute(async (request, response) => { const item = await prisma.appointment.findUnique({ where: { id: uuid.parse(request.params.appointmentId) }, include: { doctor: { include: { user: true } }, patient: true, calendarEvent: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to access this appointment.'); response.json({ appointment: appointmentView(item) }); }));
 apiRouter.get('/appointments/:appointmentId/ai-context', requireAuth, asyncRoute(async (request, response) => { const item = await prisma.appointment.findUnique({ where: { id: uuid.parse(request.params.appointmentId) }, include: { doctor: { include: { user: true } }, patient: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to access this appointment AI context.'); response.json({ appointmentId: item.id, status: item.preVisitStatus, preVisitSummary: item.preVisitSummary, symptoms: item.symptoms }); }));
 apiRouter.get('/appointments/:appointmentId/notifications', requireAuth, asyncRoute(async (request, response) => { const id = uuid.parse(request.params.appointmentId); const item = await prisma.appointment.findUnique({ where: { id }, include: { doctor: { include: { user: true } }, patient: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to access this appointment notifications.'); const notifications = await prisma.notification.findMany({ where: { appointmentId: id }, orderBy: { createdAt: 'desc' } }); response.json({ notifications }); }));
-apiRouter.post('/appointments/:appointmentId/cancel', requireAuth, asyncRoute(async (request, response) => { const id = uuid.parse(request.params.appointmentId); const item = await prisma.appointment.findUnique({ where: { id }, include: { doctor: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to cancel this appointment.'); const appointment = await prisma.appointment.update({ where: { id }, data: { status: AppointmentStatus.CANCELLED }, include: { doctor: { include: { user: true } }, patient: true } }); await audit(request.auth!.userId, 'APPOINTMENT_CANCEL', 'Appointment', id);
+apiRouter.post('/appointments/:appointmentId/cancel', requireAuth, asyncRoute(async (request, response) => { const id = uuid.parse(request.params.appointmentId); const item = await prisma.appointment.findUnique({ where: { id }, include: { doctor: true } }); if (!item) throw new ApiError(404, 'NOT_FOUND', 'Appointment not found.'); const allowed = request.auth!.role === 'ADMIN' || (request.auth!.role === 'PATIENT' && item.patientId === request.auth!.userId) || (request.auth!.role === 'DOCTOR' && item.doctor.userId === request.auth!.userId); if (!allowed) throw new ApiError(403, 'FORBIDDEN', 'You are not authorized to cancel this appointment.'); const appointment = await prisma.appointment.update({ where: { id }, data: { status: AppointmentStatus.CANCELLED }, include: { doctor: { include: { user: true } }, patient: true, calendarEvent: true } }); await audit(request.auth!.userId, 'APPOINTMENT_CANCEL', 'Appointment', id);
   await enqueueCancellationNotification(appointment.id).catch((err) => console.error('Cancellation notification enqueue error:', err));
+  await enqueueCalendarCancel(appointment.id, appointment.doctorId, appointment.calendarEventId || undefined).catch((err) => console.error('Calendar cancel enqueue error:', err));
   response.json({ appointment: appointmentView(appointment) }); }));

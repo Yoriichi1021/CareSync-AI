@@ -326,7 +326,69 @@ async function main() {
     assert.equal(rehold.response.status, 201, 'cancelled appointment releases slot');
 
     // ==========================================
-    // 10. PHASE 2 CONCURRENCY REGRESSION TEST
+    // 10. PHASE 5: GOENDAR OAUTH & CALENDAR SYNCHRONIZATION
+    // ==========================================
+    const { calendarQueue } = await import('../src/lib/queue.js');
+    const { processCalendarJob } = await import('../../worker/jobs/calendar/processor.js');
+
+    // Doctor connects mock calendar
+    const calConnect = await call('/calendar/connect-mock', { method: 'POST' }, doctorLogin.cookie);
+    assert.equal(calConnect.response.status, 200);
+    assert.equal(calConnect.body.connected, true);
+    assert.equal(calConnect.body.provider, 'mock');
+
+    // Doctor checks calendar status
+    const calStatus = await call('/calendar/status', {}, doctorLogin.cookie);
+    assert.equal(calStatus.response.status, 200);
+    assert.equal(calStatus.body.connected, true);
+    assert.equal(calStatus.body.provider, 'mock');
+
+    // OAuth state generation test
+    const oauthUrlRes = await call('/calendar/oauth/url', {}, doctorLogin.cookie);
+    assert.equal(oauthUrlRes.response.status, 200);
+    assert(oauthUrlRes.body.url.includes('accounts.google.com'));
+    assert(oauthUrlRes.body.state.length >= 24);
+
+    // Invalid OAuth state rejection test
+    const invalidCallback = await call('/calendar/oauth/callback?state=invalid-state-12345', {});
+    assert.equal(invalidCallback.response.status, 400);
+
+    // Valid OAuth callback mock test
+    const validCallback = await call(`/calendar/oauth/callback?state=${oauthUrlRes.body.state}&code=mock-code`, {});
+    assert.equal(validCallback.response.status, 302);
+    assert(validCallback.response.headers.get('location')?.includes('calendar=connected'));
+
+    // Check calendar create job in queue
+    const calCreateJob = await calendarQueue.getJob(`calendar-create-${appointmentId}`);
+    assert(calCreateJob, 'calendar create job is enqueued with deterministic ID');
+
+    // Process calendar create job
+    await processCalendarJob(calCreateJob as any, prisma);
+    const calEventRecord = await prisma.calendarEvent.findUnique({
+      where: { appointmentId },
+    });
+    assert(calEventRecord, 'CalendarEvent is persisted in PostgreSQL');
+    assert.equal(calEventRecord.status, 'SYNCED');
+    assert(calEventRecord.externalEventId?.startsWith('mock-cal-event-'));
+
+    // Check calendar cancel job in queue
+    const calCancelJob = await calendarQueue.getJob(`calendar-cancel-${appointmentId}`);
+    assert(calCancelJob, 'calendar cancel job is enqueued with deterministic ID');
+
+    // Process calendar cancel job
+    await processCalendarJob(calCancelJob as any, prisma);
+    const cancelledCalEvent = await prisma.calendarEvent.findUnique({
+      where: { appointmentId },
+    });
+    assert.equal(cancelledCalEvent?.status, 'CANCELLED');
+
+    // Doctor disconnects calendar
+    const calDisconnect = await call('/calendar/disconnect', { method: 'POST' }, doctorLogin.cookie);
+    assert.equal(calDisconnect.response.status, 200);
+    assert.equal(calDisconnect.body.connected, false);
+
+    // ==========================================
+    // 11. PHASE 2 CONCURRENCY REGRESSION TEST
     // ==========================================
     const concurrentStart = slots.body.slots[3].startsAt;
     assert.equal((await call('/appointments/hold', { method: 'POST', body: JSON.stringify({ doctorId: doctor.id, startsAt: concurrentStart }) }, patientA.cookie)).response.status, 201);
@@ -361,15 +423,16 @@ async function main() {
     const logout = await call('/auth/logout', { method: 'POST' }, patientA.cookie);
     assert.equal(logout.response.status, 204);
 
-    console.log('All integration tests passed: Phase 2 Core + Phase 3 AI Pipeline + Phase 4 Notifications & Concurrency Regression.');
+    console.log('All integration tests passed: Phase 2 Core + Phase 3 AI + Phase 4 Notifications + Phase 5 Calendar & Concurrency Regression.');
   } finally {
-    const { queueConnection, notificationQueue } = await import('../src/lib/queue.js');
+    const { queueConnection, notificationQueue, calendarQueue } = await import('../src/lib/queue.js');
     await Promise.allSettled([
       prisma.$disconnect(),
       redis.quit(),
       queueConnection.quit(),
       aiQueue.close(),
       notificationQueue.close(),
+      calendarQueue.close(),
     ]);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     process.exit(process.exitCode || 0);
