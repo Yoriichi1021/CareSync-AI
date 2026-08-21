@@ -1,21 +1,57 @@
 'use client';
-import { FormEvent, useEffect, useState } from 'react';
+import React from 'react';
+import { AuthProvider, useAuth } from '../lib/auth-context';
+import { Header } from '../components/common/Header';
+import { AuthForms } from '../components/auth/AuthForms';
+import { PatientDashboard } from '../components/patient/PatientDashboard';
+import { DoctorPortal } from '../components/doctor/DoctorPortal';
+import { AdminPortal } from '../components/admin/AdminPortal';
+import { LoadingSpinner } from '../components/common/LoadingSpinner';
 
-const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
-type User = { id: string; fullName: string; email: string; role: 'ADMIN' | 'DOCTOR' | 'PATIENT' };
-type Doctor = { id: string; fullName: string; specialization: string; bio?: string; slotDurationMinutes: number };
-async function request(path: string, init: RequestInit = {}) { const response = await fetch(`${api}/api${path}`, { credentials: 'include', headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) }, ...init }); const body = response.status === 204 ? null : await response.json(); if (!response.ok) throw new Error(body?.error?.message ?? 'Request failed.'); return body; }
+function MainContent() {
+  const { user, loading } = useAuth();
 
-export default function Home() {
-  const [user, setUser] = useState<User | null>(null); const [mode, setMode] = useState<'login' | 'register'>('login'); const [message, setMessage] = useState(''); const [doctors, setDoctors] = useState<Doctor[]>([]); const [selected, setSelected] = useState<Doctor | null>(null); const [date, setDate] = useState(''); const [slots, setSlots] = useState<any[]>([]); const [held, setHeld] = useState<any>(null); const [symptoms, setSymptoms] = useState(''); const [appointments, setAppointments] = useState<any[]>([]);
-  const load = async (current = user) => { if (!current) return; const [doctorData, appointmentData] = await Promise.all([request('/doctors'), request('/appointments')]); setDoctors(doctorData.doctors); setAppointments(appointmentData.appointments); };
-  useEffect(() => { request('/auth/me').then((data) => { setUser(data.user); load(data.user); }).catch(() => undefined); }, []);
-  const authenticate = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = new FormData(event.currentTarget); try { const path = mode === 'login' ? '/auth/login' : '/auth/register'; const data = await request(path, { method: 'POST', body: JSON.stringify({ fullName: form.get('fullName'), email: form.get('email'), password: form.get('password') }) }); setUser(data.user); setMessage(`Signed in as ${data.user.role}.`); await load(data.user); } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to authenticate.'); } };
-  const loadSlots = async () => { if (!selected || !date) return; try { const data = await request(`/doctors/${selected.id}/slots?date=${date}`); setSlots(data.slots); setHeld(null); } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to load slots.'); } };
-  const hold = async (startsAt: string) => { try { await request('/appointments/hold', { method: 'POST', body: JSON.stringify({ doctorId: selected!.id, startsAt }) }); setHeld({ startsAt, expiresAt: Date.now() + 300000 }); setMessage('Slot held for five minutes.'); } catch (error) { setMessage(error instanceof Error ? error.message : 'Slot unavailable.'); } };
-  const confirm = async () => { try { await request('/appointments', { method: 'POST', body: JSON.stringify({ doctorId: selected!.id, startsAt: held.startsAt, symptoms, idempotencyKey: crypto.randomUUID() }) }); setMessage('Appointment confirmed.'); setHeld(null); setSymptoms(''); await load(); await loadSlots(); } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to confirm appointment.'); } };
-  if (!user) return <main className="mx-auto max-w-md p-8"><h1 className="text-3xl font-bold">CareSync AI</h1><p className="mt-2">Secure local appointment booking</p><div className="mt-6 flex gap-3"><button onClick={() => setMode('login')}>Login</button><button onClick={() => setMode('register')}>Register as patient</button></div><form className="mt-4 grid gap-3" onSubmit={authenticate}>{mode === 'register' && <input name="fullName" required placeholder="Full name" />}<input name="email" type="email" required placeholder="Email" /><input name="password" type="password" minLength={12} required placeholder="Password (12+ characters)" /><button className="rounded bg-teal-700 p-2 text-white">{mode === 'login' ? 'Login' : 'Create patient account'}</button></form>{message && <p className="mt-4">{message}</p>}</main>;
-  return <main className="mx-auto max-w-4xl p-8"><header className="flex items-center justify-between"><div><h1 className="text-3xl font-bold">CareSync AI</h1><p>{user.fullName} — {user.role}</p></div><button onClick={async () => { await request('/auth/logout', { method: 'POST' }); setUser(null); }}>Logout</button></header>{message && <p className="mt-4 rounded bg-teal-50 p-3">{message}</p>}{user.role === 'PATIENT' && <section className="mt-6"><h2 className="text-xl font-semibold">Find a doctor</h2><div className="mt-3 grid gap-2">{doctors.map((doctor) => <button className="rounded border p-3 text-left" key={doctor.id} onClick={() => { setSelected(doctor); setSlots([]); }}><strong>{doctor.fullName}</strong> — {doctor.specialization} ({doctor.slotDurationMinutes} min)</button>)}</div>{selected && <div className="mt-5 rounded border p-4"><h3 className="font-semibold">{selected.fullName}</h3><p>{selected.bio}</p><div className="mt-3 flex gap-2"><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /><button onClick={loadSlots}>View slots</button></div><div className="mt-3 grid grid-cols-2 gap-2">{slots.map((slot) => <button disabled={!slot.available} className="rounded border p-2 disabled:opacity-40" key={slot.startsAt} onClick={() => hold(slot.startsAt)}>{new Date(slot.startsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</button>)}</div>{held && <div className="mt-4 grid gap-2"><p>Held slot: {new Date(held.startsAt).toLocaleString()}</p><textarea maxLength={4000} value={symptoms} onChange={(event) => setSymptoms(event.target.value)} placeholder="Describe your symptoms" /><button disabled={!symptoms.trim()} onClick={confirm}>Confirm appointment</button></div>}</div>}</section>}{user.role === 'ADMIN' && <AdminPanel doctors={doctors} refresh={() => load()} />}{user.role === 'DOCTOR' && <section className="mt-6"><h2 className="text-xl font-semibold">My appointments</h2></section>}<section className="mt-6"><h2 className="text-xl font-semibold">Appointments</h2><div className="mt-2 grid gap-2">{appointments.map((appointment) => <article className="rounded border p-3" key={appointment.id}><strong>{new Date(appointment.startsAt).toLocaleString()}</strong> — {appointment.status}<br />{appointment.doctor?.fullName ?? appointment.patient?.fullName}</article>)}</div></section></main>;
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <LoadingSpinner message="Connecting to CareSync AI..." />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+        <Header />
+        <main className="flex-1">
+          <AuthForms />
+        </main>
+        <footer className="py-4 text-center text-xs text-slate-400 border-t border-slate-200">
+          CareSync AI • Educational Demonstration Healthcare Platform • PostgreSQL 16 & Redis 7
+        </footer>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+      <Header />
+      <main className="flex-1">
+        {user.role === 'PATIENT' && <PatientDashboard />}
+        {user.role === 'DOCTOR' && <DoctorPortal />}
+        {user.role === 'ADMIN' && <AdminPortal />}
+      </main>
+      <footer className="py-4 text-center text-xs text-slate-400 border-t border-slate-200">
+        CareSync AI • Authenticated as {user.fullName} ({user.role})
+      </footer>
+    </div>
+  );
 }
 
-function AdminPanel({ doctors, refresh }: { doctors: Doctor[]; refresh: () => Promise<void> }) { const [message, setMessage] = useState(''); const submit = async (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = new FormData(event.currentTarget); try { await request('/admin/doctors', { method: 'POST', body: JSON.stringify({ fullName: form.get('fullName'), email: form.get('email'), password: form.get('password'), specialization: form.get('specialization'), slotDurationMinutes: Number(form.get('duration')) }) }); event.currentTarget.reset(); setMessage('Doctor created.'); await refresh(); } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to create doctor.'); } }; const configure = async (doctor: Doctor) => { try { await request(`/admin/doctors/${doctor.id}`, { method: 'PATCH', body: JSON.stringify({ slotDurationMinutes: doctor.slotDurationMinutes }) }); await request(`/admin/doctors/${doctor.id}/working-hours`, { method: 'PUT', body: JSON.stringify({ workingHours: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startTime: '09:00', endTime: '17:00' })) }) }); setMessage(`Working hours configured for ${doctor.fullName}.`); await refresh(); } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to configure doctor.'); } }; return <section className="mt-6"><h2 className="text-xl font-semibold">Doctor management</h2><form className="mt-3 grid gap-2 rounded border p-3" onSubmit={submit}><input name="fullName" required placeholder="Doctor name" /><input name="email" required type="email" placeholder="Doctor email" /><input name="password" required minLength={12} type="password" placeholder="Temporary password" /><input name="specialization" required placeholder="Specialization" /><select name="duration" defaultValue="30"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select><button>Create doctor</button></form>{message && <p className="mt-2">{message}</p>}<div className="mt-3 grid gap-2">{doctors.map((doctor) => <div className="rounded border p-3" key={doctor.id}>{doctor.fullName} — {doctor.specialization} <button className="ml-2" onClick={() => configure(doctor)}>Apply weekday hours</button></div>)}</div></section>; }
+export default function Home() {
+  return (
+    <AuthProvider>
+      <MainContent />
+    </AuthProvider>
+  );
+}
