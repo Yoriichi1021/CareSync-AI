@@ -36,6 +36,18 @@ export interface AppointmentSlot {
   available: boolean;
 }
 
+export interface PreVisitSummary {
+  summary: string;
+  reportedSymptoms: string[];
+  durationContext?: string;
+  urgencyIndicators?: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
+  suggestedQuestionsForDoctor?: string[];
+  safetyNote?: string;
+  provider?: string;
+  model?: string;
+  generatedAt?: string;
+}
+
 export interface Appointment {
   id: string;
   doctorId: string;
@@ -44,6 +56,8 @@ export interface Appointment {
   endsAt: string;
   status: 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'LEAVE_CANCELLED';
   symptoms: string;
+  preVisitStatus?: 'NOT_REQUESTED' | 'PENDING' | 'SUCCEEDED' | 'FAILED';
+  preVisitSummary?: PreVisitSummary | null;
   doctor?: {
     id: string;
     fullName: string;

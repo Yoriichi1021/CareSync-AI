@@ -1,4 +1,4 @@
-CareSync AI Phase 1 environment inventory
+CareSync AI Phase 3 environment inventory
 
 Required
 - Node.js 24.x (tested with 24.14.0)
@@ -20,11 +20,13 @@ Major application dependencies
 - ioredis and BullMQ
 - bcryptjs, jsonwebtoken, Zod, Helmet, CORS
 
-Phase 2 validation
-- `npm test --workspace=backend` uses the built-in TypeScript integration runner
-- Tests require the local Docker PostgreSQL and Redis services
+Phase 3 validation
+- `npm test --workspace=backend` (Full integration + concurrency regression suite)
+- `npm test --workspace=worker` (Worker AI unit test suite)
+- `npm run typecheck` (Full workspace typecheck)
+- `npm run build` (Full workspace build)
 
 Optional external services (mock providers are default)
-- OpenAI API
+- OpenAI API (configurable via AI_PROVIDER=openai and OPENAI_API_KEY)
 - Resend email API
 - Google Calendar OAuth 2.0

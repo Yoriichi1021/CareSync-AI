@@ -1,6 +1,6 @@
 # Automated Testing & Verification
 
-`npm test --workspace=backend` runs the Phase 2 integration suite against the local Docker PostgreSQL and Redis services. It resets appointments and Redis holds, preserving seeded users.
+`npm test --workspace=backend` and `npm test --workspace=worker` run the complete integration and unit test suites against local Docker PostgreSQL and Redis services.
 
 ## Test Coverage
 
@@ -38,12 +38,22 @@
    - Idempotency key deduplication: repeated confirmation returns original appointment without duplicating active DB records.
    - Conflicting idempotency key reuse with different parameters returns HTTP 409.
 
-6. **Data Isolation & Cancellation**:
-   - Patient data isolation: Patient A receives HTTP 403 when accessing Patient B's appointment.
+6. **Asynchronous AI Clinical-Context Pipeline**:
+   - Deterministic BullMQ job ID generation (`ai-appointment-<appointmentId>`).
+   - Idempotent queue insertion (repeated enqueuing does not create duplicate jobs).
+   - Offline `MockAIProvider` clinical context generation and symptom keyword analysis.
+   - Zod schema validation of AI outputs before database persistence.
+   - PostgreSQL persistence of `preVisitSummary` and transition to `preVisitStatus: SUCCEEDED`.
+   - `JobLog` audit records created with execution metadata.
+   - Prompt injection defense: instructions to overwrite diagnosis or prescribe medication are treated strictly as untrusted patient text.
+   - Failure isolation: appointment remains `CONFIRMED` even when AI workers or external providers are unavailable.
+
+7. **Data Isolation & Cancellation**:
+   - Patient data isolation: Patient A receives HTTP 403 when accessing Patient B's appointment or AI context.
    - Doctor data isolation: Assigned doctor receives HTTP 200; unassigned doctor receives HTTP 403.
    - Patient cancellation releases slot: cancelled appointment allows immediate new hold and re-booking.
 
-7. **Real 10-Request Concurrency Test**:
+8. **Real 10-Request Concurrency Test**:
    - 10 simultaneous HTTP requests (`Promise.all`) attempt to confirm an appointment for the exact same doctor and slot timestamp.
    - **Result**: Exactly 1 request succeeds (HTTP 201).
    - **Conflicts**: 9 concurrent requests are rejected (HTTP 409).
@@ -55,6 +65,7 @@ Ensure local Docker PostgreSQL and Redis are running:
 ```bash
 docker compose up -d
 npm test --workspace=backend
+npm test --workspace=worker
 npm run typecheck
 npm run build
 ```

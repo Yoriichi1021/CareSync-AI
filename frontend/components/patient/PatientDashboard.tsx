@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../../lib/auth-context';
 import { apiRequest, DoctorProfile, Appointment, AppointmentSlot } from '../../lib/api';
-import { StatusBadge } from '../common/Badge';
+import { StatusBadge, AiStatusBadge } from '../common/Badge';
 import { Alert } from '../common/Alert';
 import { Modal } from '../common/Modal';
 import { LoadingSpinner } from '../common/LoadingSpinner';
@@ -629,6 +629,7 @@ export function PatientDashboard() {
                             {appt.doctor?.fullName || 'Assigned Doctor'}
                           </h3>
                           <StatusBadge status={appt.status} />
+                          <AiStatusBadge status={appt.preVisitStatus} />
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {appt.doctor?.specialization} •{' '}
@@ -689,6 +690,10 @@ export function PatientDashboard() {
             <div className="flex justify-between pb-3 border-b border-slate-100">
               <span className="text-slate-500">Status:</span>
               <StatusBadge status={activeAppointment.status} />
+            </div>
+            <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+              <span className="text-slate-500">Intake AI Preparation:</span>
+              <AiStatusBadge status={activeAppointment.preVisitStatus} />
             </div>
             <div className="flex justify-between pb-3 border-b border-slate-100">
               <span className="text-slate-500">Doctor:</span>

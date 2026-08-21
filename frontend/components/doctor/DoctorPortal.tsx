@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../../lib/auth-context';
 import { apiRequest, DoctorProfile, Appointment, LeaveDay, WorkingHour } from '../../lib/api';
-import { StatusBadge } from '../common/Badge';
+import { StatusBadge, AiStatusBadge } from '../common/Badge';
 import { Alert } from '../common/Alert';
 import { Modal } from '../common/Modal';
 import { LoadingSpinner } from '../common/LoadingSpinner';
@@ -190,6 +190,7 @@ export function DoctorPortal() {
                             Patient: {appt.patient?.fullName || 'Anonymous Patient'}
                           </h3>
                           <StatusBadge status={appt.status} />
+                          <AiStatusBadge status={appt.preVisitStatus} />
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           {appt.patient?.email} •{' '}
@@ -317,6 +318,105 @@ export function DoctorPortal() {
                 {activeAppointment.symptoms}
               </div>
             </div>
+
+            {/* AI CLINICAL CONTEXT SECTION */}
+            <div className="pt-3 border-t border-slate-200">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold text-sky-900 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>✨</span> AI-Generated Clinical Context
+                </span>
+                <AiStatusBadge status={activeAppointment.preVisitStatus} />
+              </div>
+
+              {activeAppointment.preVisitStatus === 'SUCCEEDED' && activeAppointment.preVisitSummary ? (
+                <div className="space-y-3 bg-sky-50/60 rounded-xl p-4 border border-sky-100 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-700 block mb-1">Intake Summary:</span>
+                    <p className="text-slate-800 leading-relaxed bg-white/80 p-2.5 rounded-lg border border-sky-100">
+                      {activeAppointment.preVisitSummary.summary}
+                    </p>
+                  </div>
+
+                  {activeAppointment.preVisitSummary.reportedSymptoms && (
+                    <div>
+                      <span className="font-bold text-slate-700 block mb-1">Reported Symptoms:</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeAppointment.preVisitSummary.reportedSymptoms.map((s, idx) => (
+                          <span
+                            key={idx}
+                            className="bg-white text-sky-800 border border-sky-200 px-2 py-0.5 rounded-md font-medium text-[11px]"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeAppointment.preVisitSummary.durationContext && (
+                    <div>
+                      <span className="font-bold text-slate-700">Duration Context: </span>
+                      <span className="text-slate-800">{activeAppointment.preVisitSummary.durationContext}</span>
+                    </div>
+                  )}
+
+                  {activeAppointment.preVisitSummary.urgencyIndicators && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-700">Urgency Assessment:</span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold text-[10px] uppercase ${
+                          activeAppointment.preVisitSummary.urgencyIndicators === 'HIGH'
+                            ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                            : activeAppointment.preVisitSummary.urgencyIndicators === 'MEDIUM'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        {activeAppointment.preVisitSummary.urgencyIndicators} Priority Context
+                      </span>
+                    </div>
+                  )}
+
+                  {activeAppointment.preVisitSummary.suggestedQuestionsForDoctor && (
+                    <div>
+                      <span className="font-bold text-slate-700 block mb-1">
+                        Suggested Clinician Review Questions:
+                      </span>
+                      <ul className="list-disc pl-4 space-y-1 text-slate-800">
+                        {activeAppointment.preVisitSummary.suggestedQuestionsForDoctor.map((q, idx) => (
+                          <li key={idx}>{q}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* SAFETY DISCLAIMER */}
+                  <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900 leading-tight flex items-start gap-2">
+                    <span>⚠️</span>
+                    <span>
+                      <strong>Clinical Notice:</strong> AI-generated information is provided solely for clinician intake review and does not constitute a medical diagnosis or treatment recommendation.
+                    </span>
+                  </div>
+
+                  <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1 border-t border-sky-100/80">
+                    <span>Provider: {activeAppointment.preVisitSummary.provider || 'mock'} ({activeAppointment.preVisitSummary.model || 'v1'})</span>
+                    {activeAppointment.preVisitSummary.generatedAt && (
+                      <span>Generated: {new Date(activeAppointment.preVisitSummary.generatedAt).toLocaleTimeString()}</span>
+                    )}
+                  </div>
+                </div>
+              ) : activeAppointment.preVisitStatus === 'PENDING' ? (
+                <div className="p-3.5 bg-amber-50/60 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+                  <span className="animate-spin text-sm">⏳</span>
+                  <span>AI clinical context is currently processing in the background queue...</span>
+                </div>
+              ) : (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">
+                  AI clinical context summary is not available for this appointment.
+                </div>
+              )}
+            </div>
+
             <div className="text-[11px] text-slate-400">
               Appointment ID: {activeAppointment.id}
             </div>
