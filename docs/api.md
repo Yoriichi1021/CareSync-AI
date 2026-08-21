@@ -15,12 +15,13 @@ Authentication uses a 15-minute JWT in the `HttpOnly`, `SameSite=Lax` `caresync_
 ### Admin Management
 - `POST|GET /api/admin/doctors`, `GET|PATCH /api/admin/doctors/:doctorId`, `PUT /api/admin/doctors/:doctorId/working-hours`, and `PUT /api/admin/doctors/:doctorId/leave-days`.
 
-### Appointments & AI Clinical Context
+### Appointments & Asynchronous Pipelines
 - `POST /api/appointments/hold` - Patient acquires atomic 5-minute slot hold.
-- `POST /api/appointments` - Confirm appointment with symptoms (1-4000 chars) and UUID idempotencyKey. Transactionally commits appointment and enqueues BullMQ AI job.
+- `POST /api/appointments` - Confirm appointment with symptoms (1-4000 chars) and UUID idempotencyKey. Transactionally commits appointment, enqueues AI clinical context job, enqueues confirmation notification, and schedules reminder.
 - `GET /api/appointments` - Lists appointments filtered by user role.
 - `GET /api/appointments/:appointmentId` - Appointment consultation details with ownership enforcement.
 - `GET /api/appointments/:appointmentId/ai-context` - Authorized AI-generated clinical context, status, and summary.
-- `POST /api/appointments/:appointmentId/cancel` - Cancels appointment and immediately releases availability.
+- `GET /api/appointments/:appointmentId/notifications` - Authorized appointment notification delivery history.
+- `POST /api/appointments/:appointmentId/cancel` - Cancels appointment, immediately releases availability, and enqueues cancellation notification.
 
 Hold request: `{ "doctorId": "uuid", "startsAt": "ISO-8601" }`. Confirmation additionally requires `symptoms` (1-4000 characters) and an `idempotencyKey` UUID. Errors use `{ "error": { "code", "message" } }`, including `UNAUTHENTICATED`, `FORBIDDEN`, `SLOT_UNAVAILABLE`, `IDEMPOTENCY_CONFLICT`, and `RATE_LIMITED`.

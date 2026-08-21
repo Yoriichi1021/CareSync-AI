@@ -262,14 +262,71 @@ async function main() {
     assert.equal(failBooking.body.appointment.status, 'CONFIRMED', 'appointment is CONFIRMED');
 
     // ==========================================
-    // 8. CANCELLATION RELEASES AVAILABILITY
+    // 8. PHASE 4: ASYNCHRONOUS NOTIFICATIONS & REMINDERS
+    // ==========================================
+    const { notificationQueue } = await import('../src/lib/queue.js');
+    const { processNotificationJob } = await import('../../worker/jobs/email/processor.js');
+
+    // Check confirmation job in queue
+    const confJob = await notificationQueue.getJob(`notification-confirmed-${appointmentId}`);
+    assert(confJob, 'confirmation notification job is enqueued with deterministic ID');
+    assert.equal(confJob.data.type, 'APPOINTMENT_CONFIRMED');
+
+    // Check reminder job in queue
+    const reminderJob = await notificationQueue.getJob(`appointment-reminder-${appointmentId}`);
+    assert(reminderJob, 'reminder notification job is scheduled with deterministic ID');
+    assert.equal(reminderJob.data.type, 'APPOINTMENT_REMINDER');
+
+    // Process confirmation notification job
+    await processNotificationJob(confJob as any, prisma);
+    const confRecord = await prisma.notification.findFirst({
+      where: { appointmentId, type: 'APPOINTMENT_CONFIRMED' },
+    });
+    assert(confRecord, 'notification is persisted in PostgreSQL');
+    assert.equal(confRecord.status, 'SENT');
+    assert.equal(confRecord.recipientEmail, patientB.user.email);
+    assert(!confRecord.bodyPreview?.includes('symptoms'), 'symptoms not leaked in email notification');
+
+    // Patient B (owner) accesses notifications
+    const notifResponseB = await call(`/appointments/${appointmentId}/notifications`, {}, patientB.cookie);
+    assert.equal(notifResponseB.response.status, 200, 'owner patient can access notifications');
+    assert.ok(notifResponseB.body.notifications.length >= 1);
+
+    // Patient A (other patient) receives 403 Forbidden
+    const notifResponseA = await call(`/appointments/${appointmentId}/notifications`, {}, patientA.cookie);
+    assert.equal(notifResponseA.response.status, 403, 'patient isolation on notifications endpoint');
+
+    // ==========================================
+    // 9. CANCELLATION RELEASES AVAILABILITY & ENQUEUES NOTIFICATION
     // ==========================================
     assert.equal((await call(`/appointments/${booked.body.appointment.id}/cancel`, { method: 'POST' }, patientB.cookie)).response.status, 200, 'patient cancellation');
+
+    // Check cancellation notification job
+    const cancelJob = await notificationQueue.getJob(`notification-cancelled-${appointmentId}`);
+    assert(cancelJob, 'cancellation notification job is enqueued with deterministic ID');
+    assert.equal(cancelJob.data.type, 'APPOINTMENT_CANCELLED');
+
+    // Process cancellation job
+    await processNotificationJob(cancelJob as any, prisma);
+    const cancelRecord = await prisma.notification.findFirst({
+      where: { appointmentId, type: 'APPOINTMENT_CANCELLED' },
+    });
+    assert(cancelRecord, 'cancellation notification is persisted');
+    assert.equal(cancelRecord.status, 'SENT');
+
+    // Test Cancelled Appointment Reminder Safety
+    // Attempting to process reminder on cancelled appointment must be safely SKIPPED
+    await processNotificationJob(reminderJob as any, prisma);
+    const skippedReminder = await prisma.notification.findFirst({
+      where: { appointmentId, type: 'APPOINTMENT_REMINDER' },
+    });
+    assert.equal(skippedReminder, null, 'Reminder MUST NOT be sent for cancelled appointment');
+
     const rehold = await call('/appointments/hold', { method: 'POST', body: JSON.stringify({ doctorId: doctor.id, startsAt }) }, patientA.cookie);
     assert.equal(rehold.response.status, 201, 'cancelled appointment releases slot');
 
     // ==========================================
-    // 9. PHASE 2 CONCURRENCY REGRESSION TEST
+    // 10. PHASE 2 CONCURRENCY REGRESSION TEST
     // ==========================================
     const concurrentStart = slots.body.slots[3].startsAt;
     assert.equal((await call('/appointments/hold', { method: 'POST', body: JSON.stringify({ doctorId: doctor.id, startsAt: concurrentStart }) }, patientA.cookie)).response.status, 201);
@@ -304,14 +361,15 @@ async function main() {
     const logout = await call('/auth/logout', { method: 'POST' }, patientA.cookie);
     assert.equal(logout.response.status, 204);
 
-    console.log('All integration tests passed: Phase 2 Core + Phase 3 AI Pipeline & Concurrency Regression.');
+    console.log('All integration tests passed: Phase 2 Core + Phase 3 AI Pipeline + Phase 4 Notifications & Concurrency Regression.');
   } finally {
-    const { queueConnection } = await import('../src/lib/queue.js');
+    const { queueConnection, notificationQueue } = await import('../src/lib/queue.js');
     await Promise.allSettled([
       prisma.$disconnect(),
       redis.quit(),
       queueConnection.quit(),
       aiQueue.close(),
+      notificationQueue.close(),
     ]);
     await new Promise<void>((resolve) => server.close(() => resolve()));
     process.exit(process.exitCode || 0);

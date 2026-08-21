@@ -1,10 +1,10 @@
 # CareSync AI
 
-CareSync AI is an asynchronous healthcare appointment and care-coordination platform. Phase 3 provides local authentication, RBAC, doctor management, deterministic slot generation, Redis holds, PostgreSQL uniqueness protection, transaction-backed booking, and an asynchronous queue-backed AI clinical-context preparation pipeline.
+CareSync AI is an asynchronous healthcare appointment and care-coordination platform. Phase 4 provides local authentication, RBAC, doctor management, deterministic slot generation, Redis holds, PostgreSQL concurrency protection, transaction-backed booking, asynchronous AI clinical-context preparation, and queue-backed notifications and appointment reminders.
 
 ## Implementation Status
 
-### WORKING (Phase 1, Phase 2, & Phase 3)
+### WORKING (Phase 1, Phase 2, Phase 3, & Phase 4)
 - **Authentication**: Patient registration, bcrypt password hashing, HttpOnly session cookies, login, logout, authenticated `/auth/me`.
 - **RBAC**: `ADMIN`, `DOCTOR`, and `PATIENT` roles with strict server-side authorization.
 - **Doctor Management**: Admin creation of doctors, specialization, slot duration (15/30/60m), working hours, and leave days.
@@ -13,20 +13,21 @@ CareSync AI is an asynchronous healthcare appointment and care-coordination plat
 - **Booking Engine**: Interactive PostgreSQL transaction, symptom intake validation, idempotency key deduplication, and appointment cancellation.
 - **Database Concurrency Guarantee**: PostgreSQL partial unique index `Appointment_active_doctor_start_unique` on `(doctorId, startsAt)` for `CONFIRMED` and `COMPLETED` appointments.
 - **Asynchronous AI Clinical-Context Pipeline**: BullMQ queue, offline Mock AI provider, prompt injection defense, structured Zod validation, PostgreSQL persistence, and doctor clinical review interface.
-- **Data Isolation**: Patients can only access their own appointments and AI context; doctors can only access assigned appointments.
+- **Asynchronous Notifications & Reminders**: BullMQ queue, offline Mock email provider, optional Resend provider, deterministic job IDs, confirmation emails, cancellation emails, pre-appointment reminders, and cancelled reminder prevention.
+- **Data Isolation**: Patients can only access their own appointments, AI context, and notifications; doctors can only access assigned appointments.
 - **Rate Limiting**: Route-specific sliding window rate limits for auth, holds, and bookings.
-- **Automated & Concurrency Testing**: Integration test suite verifying full lifecycle, AI queue processing, prompt injection safety, AI failure isolation, and 10 simultaneous booking attempts (1 success, 9 conflicts, 1 active DB record).
+- **Automated & Concurrency Testing**: Integration test suite verifying full lifecycle, AI queue processing, notification pipeline, cancelled reminder safety, and 10 simultaneous booking attempts (1 success, 9 conflicts, 1 active DB record).
 - **Frontend UI**: Patient booking flow (search, slot selection, hold timer, symptom intake, confirmation), doctor dashboard with AI clinical context review, and admin management panel.
 
 ### MOCK / DEVELOPMENT
 - **AI Provider**: Offline MockAIProvider is the default; optional OpenAI-compatible provider is configurable.
-- **Background Worker & Jobs**: Worker runner using BullMQ for asynchronous AI context processing.
-- **Email Notifications**: Mock Resend email provider.
-- **Calendar Integration**: Mock Google Calendar OAuth/event sync.
+- **Email Provider**: Offline MockEmailProvider is the default; optional Resend provider is configurable.
+- **Background Worker & Jobs**: Worker runner using BullMQ for asynchronous AI context and notification processing.
+- **Calendar Integration**: Mock Google Calendar OAuth/event sync (reserved for Phase 5).
 
 ### NOT IMPLEMENTED (Reserved for Future Phases)
+- Phase 5: Google Calendar OAuth 2.0 and calendar event synchronization.
 - Production HIPAA compliance and audit monitoring pipelines.
-- Real external provider keys (live OpenAI API, live Resend, live Google Calendar OAuth).
 - Refresh-token rotation and multi-factor authentication (MFA).
 
 ## Run locally
@@ -40,7 +41,7 @@ CareSync AI is an asynchronous healthcare appointment and care-coordination plat
 
 Run the following commands:
 - `npm test --workspace=backend` (Runs full integration suite and real 10-request concurrency test)
-- `npm test --workspace=worker` (Runs worker AI unit test suite)
+- `npm test --workspace=worker` (Runs worker AI and notification unit test suite)
 - `npm run typecheck` (Type checks frontend, backend, worker)
 - `npm run build` (Builds frontend, backend, worker)
 

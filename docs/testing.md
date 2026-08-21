@@ -48,10 +48,16 @@
    - Prompt injection defense: instructions to overwrite diagnosis or prescribe medication are treated strictly as untrusted patient text.
    - Failure isolation: appointment remains `CONFIRMED` even when AI workers or external providers are unavailable.
 
-7. **Data Isolation & Cancellation**:
-   - Patient data isolation: Patient A receives HTTP 403 when accessing Patient B's appointment or AI context.
-   - Doctor data isolation: Assigned doctor receives HTTP 200; unassigned doctor receives HTTP 403.
-   - Patient cancellation releases slot: cancelled appointment allows immediate new hold and re-booking.
+7. **Asynchronous Notifications & Appointment Reminders (Phase 4)**:
+   - Confirmation notification enqueued with deterministic job ID (`notification-confirmed-<appointmentId>`).
+   - Reminder notification scheduled with deterministic job ID (`appointment-reminder-<appointmentId>`) and calculated advance delay.
+   - Cancellation notification enqueued with deterministic job ID (`notification-cancelled-<appointmentId>`).
+   - Offline `MockEmailProvider` delivery execution without external API keys.
+   - PostgreSQL persistence of `Notification` records and `JobLog` tracking.
+   - Cancelled appointment reminder prevention: worker safely skips sending reminders if the appointment has been cancelled.
+   - Privacy protection: symptoms and AI summaries are never included in email subjects or bodies.
+   - Data isolation: unauthorized users receive HTTP 403 on `/api/appointments/:id/notifications`.
+   - Failure isolation: appointment creation and cancellation succeed independently of email provider availability.
 
 8. **Real 10-Request Concurrency Test**:
    - 10 simultaneous HTTP requests (`Promise.all`) attempt to confirm an appointment for the exact same doctor and slot timestamp.

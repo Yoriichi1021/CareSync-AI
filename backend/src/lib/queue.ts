@@ -8,8 +8,22 @@ export const queueConnection = new Redis(env.REDIS_URL, {
 });
 
 export const AI_QUEUE_NAME = 'ai-clinical-context';
+export const NOTIFICATION_QUEUE_NAME = 'caresync-notifications';
 
 export const aiQueue = new Queue(AI_QUEUE_NAME, {
+  connection: queueConnection,
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 1000,
+    },
+    removeOnComplete: true,
+    removeOnFail: false,
+  },
+});
+
+export const notificationQueue = new Queue(NOTIFICATION_QUEUE_NAME, {
   connection: queueConnection,
   defaultJobOptions: {
     attempts: 3,
@@ -32,6 +46,58 @@ export async function enqueueAiClinicalContext(appointmentId: string): Promise<b
     return true;
   } catch (error) {
     console.error('Failed to enqueue AI clinical context job:', error);
+    return false;
+  }
+}
+
+export async function enqueueConfirmationNotification(appointmentId: string): Promise<boolean> {
+  try {
+    await notificationQueue.add(
+      'send-confirmation',
+      { appointmentId, type: 'APPOINTMENT_CONFIRMED' },
+      { jobId: `notification-confirmed-${appointmentId}` }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to enqueue confirmation notification:', error);
+    return false;
+  }
+}
+
+export async function enqueueCancellationNotification(appointmentId: string): Promise<boolean> {
+  try {
+    await notificationQueue.add(
+      'send-cancellation',
+      { appointmentId, type: 'APPOINTMENT_CANCELLED' },
+      { jobId: `notification-cancelled-${appointmentId}` }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to enqueue cancellation notification:', error);
+    return false;
+  }
+}
+
+export async function scheduleAppointmentReminder(
+  appointmentId: string,
+  startsAt: Date,
+  reminderMinutesBefore = 60
+): Promise<boolean> {
+  try {
+    const reminderTargetTime = new Date(startsAt).getTime() - reminderMinutesBefore * 60 * 1000;
+    const delay = Math.max(0, reminderTargetTime - Date.now());
+
+    await notificationQueue.add(
+      'send-reminder',
+      { appointmentId, type: 'APPOINTMENT_REMINDER' },
+      {
+        jobId: `appointment-reminder-${appointmentId}`,
+        delay,
+      }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to schedule appointment reminder:', error);
     return false;
   }
 }

@@ -1,9 +1,38 @@
-# Deployment and local infrastructure
+# Local Deployment Guide
 
-`docker-compose.yml` runs PostgreSQL 16 and Redis 7 with named persistent volumes and health checks. A fresh clone requires no Neon account, manually installed PostgreSQL, Redis instance, or database creation. For local development only, PostgreSQL is exposed on `localhost:5432` and Redis on `localhost:6379`; the compose password is a development credential and must never be reused in production.
+## Local Setup (Self-Contained Docker)
 
-Local commands: `docker compose up -d`, `npm run prisma:generate`, `npm run db:migrate`, `npm run db:seed`, then `npm run dev:backend`, `npm run dev:frontend`, and `npm run dev:worker` in separate terminals. Stop local services with `docker compose down` (volumes remain unless explicitly removed).
+1. Clone repository:
+```bash
+git clone <repo-url>
+cd CareSync-AI
+```
 
-For production, use managed PostgreSQL/Redis equivalents, secrets from a secret manager, TLS at the reverse proxy, a separate API/worker process, durable backups, migration deployment before application rollout, and provider credentials only on servers. Set `FRONTEND_URL` to the deployed HTTPS origin.
+2. Environment Files:
+```bash
+cp .env.example .env
+cp .env.example backend/.env
+```
+Set `SEED_DEMO_PASSWORD` in both `.env` files.
 
-Real integrations are optional. OpenAI, Resend, and Google OAuth credentials remain unset in default mock mode. Calendar token encryption/key management and OAuth callback implementation are Phase 2 work.
+3. Start Infrastructure:
+```bash
+docker compose up -d
+npm install
+npm run prisma:generate
+npm run db:migrate
+npm run db:seed
+```
+
+4. Run Services:
+- Backend: `npm run dev:backend` (Port 4000)
+- Frontend: `npm run dev:frontend` (Port 3000)
+- Worker: `npm run dev:worker` (BullMQ AI and Notification processing)
+
+5. Verification:
+```bash
+npm test --workspace=backend
+npm test --workspace=worker
+npm run typecheck
+npm run build
+```
