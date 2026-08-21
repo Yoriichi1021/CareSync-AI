@@ -8,7 +8,7 @@ if (!seedPassword || seedPassword.length < 16) throw new Error('SEED_DEMO_PASSWO
 const prisma = new PrismaClient();
 const ids = { admin: '10000000-0000-4000-8000-000000000001', doctorUser: '10000000-0000-4000-8000-000000000002', doctor: '20000000-0000-4000-8000-000000000001', patientOne: '10000000-0000-4000-8000-000000000003', patientTwo: '10000000-0000-4000-8000-000000000004' };
 async function main() {
-  const passwordHash = await bcrypt.hash(seedPassword, 12);
+  const passwordHash = await bcrypt.hash(seedPassword!, 12);
   for (const user of [
     [ids.admin, 'admin@caresync.test', 'CareSync Administrator', UserRole.ADMIN],
     [ids.doctorUser, 'doctor@caresync.test', 'Dr. Maya Rao', UserRole.DOCTOR],

@@ -1,9 +1,9 @@
-# Database foundation
+# Database and booking invariant
 
-PostgreSQL 16 is supplied locally by `docker compose up -d`; Neon is not required. Use `npm run db:migrate` to deploy the checked-in migration and `npm run db:seed` for the repeatable development dataset. The seed creates one ADMIN, one DOCTOR, two PATIENT users, five weekday working-hour rows, and one fixed future leave date (2027-01-15) for the doctor.
+PostgreSQL 16 is local through Docker Compose; Neon is not required. Prisma migrations create the durable schema.
 
-Prisma models: `User`, `DoctorProfile`, `WorkingHour`, `LeaveDay`, `Appointment`, `CalendarIntegration`, `JobLog`, and `AuditLog`. UUID primary keys and relationship/index definitions are in `backend/prisma/schema.prisma`.
+`Appointment_active_doctor_start_unique` is a PostgreSQL partial unique index on `(doctorId, startsAt)` where status is `CONFIRMED` or `COMPLETED`. It is the final double-booking guarantee: a cancelled appointment no longer blocks that slot. Prisma's schema cannot express the partial predicate, so it is maintained in SQL migration.
 
-`Appointment_active_doctor_start_unique` is a PostgreSQL partial unique index created in the initial SQL migration. It allows only one active (`CONFIRMED` or `COMPLETED`) appointment for a doctor and exact start instant. Cancellation statuses no longer occupy the slot. Prisma cannot represent this partial unique index, so it is intentionally SQL-backed.
+Confirmation uses an interactive PostgreSQL transaction: validate the caller-owned Redis hold, doctor, working hours, leave day, exact slot boundary, and durable availability; then create the appointment. PostgreSQL converts a race into a uniqueness conflict, which the API returns as `409 SLOT_UNAVAILABLE`. Redis hold deletion and audit logging occur only after a successful commit.
 
-Appointment confirmation will use a transaction for local writes only. It must never include AI, email, or Google Calendar calls. Async work gets a persisted `JobLog` after the transaction.
+The nullable `(patientId, idempotencyKey)` unique constraint makes a repeated confirmation return the original appointment. Reusing that key for a different request returns `409 IDEMPOTENCY_CONFLICT`.

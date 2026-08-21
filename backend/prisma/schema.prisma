@@ -76,6 +76,7 @@ model Appointment {
   endsAt DateTime
   status AppointmentStatus @default(CONFIRMED)
   symptoms String
+  idempotencyKey String?
   preVisitSummary Json?
   clinicalNotes String?
   prescription Json?
@@ -91,6 +92,7 @@ model Appointment {
   jobLogs JobLog[]
   @@index([patientId, startsAt])
   @@index([doctorId, startsAt])
+  @@unique([patientId, idempotencyKey])
 }
 model CalendarIntegration {
   id String @id @default(uuid()) @db.Uuid

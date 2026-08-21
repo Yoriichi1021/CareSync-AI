@@ -20,6 +20,10 @@ Major application dependencies
 - ioredis and BullMQ
 - bcryptjs, jsonwebtoken, Zod, Helmet, CORS
 
+Phase 2 validation
+- `npm test --workspace=backend` uses the built-in TypeScript integration runner
+- Tests require the local Docker PostgreSQL and Redis services
+
 Optional external services (mock providers are default)
 - OpenAI API
 - Resend email API
