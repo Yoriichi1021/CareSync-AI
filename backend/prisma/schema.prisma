@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  DOCTOR
+  PATIENT
+}
+
+enum AppointmentStatus {
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  LEAVE_CANCELLED
+}
+
+enum AiJobStatus {
+  NOT_REQUESTED
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model User {
+  id String @id @default(uuid()) @db.Uuid
+  email String @unique
+  passwordHash String
+  fullName String
+  role UserRole
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  doctorProfile DoctorProfile?
+  patientAppointments Appointment[] @relation("PatientAppointments")
+  auditEvents AuditLog[]
+}
+model DoctorProfile {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @unique @db.Uuid
+  specialization String
+  bio String?
+  slotDurationMinutes Int @default(30)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workingHours WorkingHour[]
+  leaveDays LeaveDay[]
+  appointments Appointment[]
+  calendarIntegration CalendarIntegration?
+}
+model WorkingHour {
+  id String @id @default(uuid()) @db.Uuid
+  doctorId String @db.Uuid
+  weekday Int
+  startTime String
+  endTime String
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  @@unique([doctorId, weekday])
+}
+model LeaveDay {
+  id String @id @default(uuid()) @db.Uuid
+  doctorId String @db.Uuid
+  leaveDate DateTime @db.Date
+  reason String?
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  @@unique([doctorId, leaveDate])
+}
+model Appointment {
+  id String @id @default(uuid()) @db.Uuid
+  patientId String @db.Uuid
+  doctorId String @db.Uuid
+  startsAt DateTime
+  endsAt DateTime
+  status AppointmentStatus @default(CONFIRMED)
+  symptoms String
+  preVisitSummary Json?
+  clinicalNotes String?
+  prescription Json?
+  prescriptionFrequency String?
+  postVisitSummary Json?
+  preVisitStatus AiJobStatus @default(NOT_REQUESTED)
+  postVisitStatus AiJobStatus @default(NOT_REQUESTED)
+  calendarEventId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  patient User @relation("PatientAppointments", fields: [patientId], references: [id])
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id])
+  jobLogs JobLog[]
+  @@index([patientId, startsAt])
+  @@index([doctorId, startsAt])
+}
+model CalendarIntegration {
+  id String @id @default(uuid()) @db.Uuid
+  doctorId String @unique @db.Uuid
+  provider String
+  encryptedAccessToken String?
+  encryptedRefreshToken String?
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  doctor DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+}
+model JobLog {
+  id String @id @default(uuid()) @db.Uuid
+  appointmentId String? @db.Uuid
+  jobType String
+  status String
+  provider String
+  message String?
+  attempts Int @default(0)
+  createdAt DateTime @default(now())
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  @@index([appointmentId, createdAt])
+}
+model AuditLog {
+  id String @id @default(uuid()) @db.Uuid
+  actorId String? @db.Uuid
+  action String
+  entityType String
+  entityId String?
+  metadata Json?
+  createdAt DateTime @default(now())
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}

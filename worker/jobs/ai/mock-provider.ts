@@ -1,0 +1,1 @@
+export const mockPreVisit = (symptoms: string) => ({ urgency: 'Low' as const, chiefComplaint: symptoms.trim().slice(0, 140) || 'No symptoms supplied', suggestedQuestions: ['When did these symptoms begin?', 'What makes the symptoms better or worse?', 'Have there been any related changes?'], disclaimer: 'Mock AI response generated. This is not a diagnosis.' });

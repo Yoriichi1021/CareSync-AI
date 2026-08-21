@@ -1,0 +1,26 @@
+CareSync AI Phase 1 environment inventory
+
+Required
+- Node.js 24.x (tested with 24.14.0)
+- npm 11.x (tested with 11.9.0)
+- Docker Engine with Docker Compose v2
+
+Local services provided by docker-compose.yml
+- PostgreSQL 16
+- Redis 7
+- Neon is not required for local development
+
+Local environment
+- Copy .env.example to .env and backend/.env
+- Set SEED_DEMO_PASSWORD in both local .env files before running the seed
+
+Major application dependencies
+- Next.js, React, TypeScript, Tailwind CSS
+- Express, Prisma, PostgreSQL client
+- ioredis and BullMQ
+- bcryptjs, jsonwebtoken, Zod, Helmet, CORS
+
+Optional external services (mock providers are default)
+- OpenAI API
+- Resend email API
+- Google Calendar OAuth 2.0

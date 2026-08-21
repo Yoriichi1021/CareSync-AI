@@ -1,0 +1,17 @@
+{
+  "name": "caresync-ai",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["frontend", "backend", "worker"],
+  "scripts": {
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:worker": "npm run dev --workspace=worker",
+    "typecheck": "npm run typecheck --workspace=frontend && npm run typecheck --workspace=backend && npm run typecheck --workspace=worker",
+    "build": "npm run build --workspace=frontend && npm run build --workspace=backend && npm run build --workspace=worker",
+    "prisma:generate": "npm run prisma:generate --workspace=backend",
+    "prisma:validate": "npm run prisma:validate --workspace=backend",
+    "db:migrate": "npm run prisma:migrate --workspace=backend",
+    "db:seed": "npm run prisma:seed --workspace=backend"
+  }
+}

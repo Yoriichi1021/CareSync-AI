@@ -1,0 +1,1 @@
+import './globals.css'; export const metadata = { title: 'CareSync AI', description: 'Healthcare Appointment & Follow-up Manager' }; export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) { return <html lang="en"><body>{children}</body></html>; }
