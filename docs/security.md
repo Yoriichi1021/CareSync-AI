@@ -1,21 +1,22 @@
-# Phase 5 Security Architecture & Threat Analysis
+# Phase 6 Security Architecture & Hardening Analysis
 
-CareSync AI is an educational demonstration platform and is **not** HIPAA compliant.
+CareSync AI is an educational demonstration platform and is **not** HIPAA compliant. See [`docs/threat-model.md`](./threat-model.md) for detailed asset classification and [`docs/operations.md`](./operations.md) for observability runbooks.
 
 ## Core Security Controls
 
 - **Authentication & Sessions**: Passwords hashed using bcrypt (12 rounds). Authentication uses short-lived JWTs (15 min) delivered in `HttpOnly`, `SameSite=Lax` cookies. Tokens and password hashes are never returned to clients. Cookie `Secure` flag is enabled in production.
 - **Server-Side Authorization & RBAC**: Role verification (`ADMIN`, `DOCTOR`, `PATIENT`) happens entirely on the server. Registration endpoint strictly assigns `PATIENT` role; doctor creation is restricted to `ADMIN`.
-- **Data Isolation**: Appointment, AI context, and notification endpoints enforce ownership checks: patients can only access their own records; doctors can only access assigned appointments; unauthorized access attempts return HTTP 403.
+- **Data Isolation & IDOR Defense**: Appointment, AI context, notification, and calendar endpoints enforce ownership checks: patients can only access their own records; doctors can only access assigned appointments; unauthorized access attempts return HTTP 403.
 - **Token Encryption at Rest**: Doctor Google Calendar OAuth 2.0 access and refresh tokens are encrypted prior to PostgreSQL storage using **AES-256-GCM** authenticated encryption with an environment-provided key (`CALENDAR_TOKEN_ENCRYPTION_KEY`). Decrypted tokens and authorization codes are strictly redacted from logs.
 - **OAuth CSRF & State Validation**: OAuth state values are cryptographically generated (`crypto.randomBytes(24)`), stored in Redis with strict 10-minute TTLs, validated upon callback, and atomically deleted to prevent replay attacks.
 - **Email & Calendar Privacy Boundary**: Notification payloads and calendar event summaries contain strictly logistical details (Doctor name, specialization, time, reference ID). Patient symptoms, diagnoses, and AI summaries are never included in email or calendar descriptions.
-- **Input Validation**: All incoming payloads and query parameters are strictly validated using Zod schemas (UUID format, date strings, symptom length 1–4000 characters, working hour ranges, slot durations 15/30/60m).
-- **Rate Limiting**: Sliding-window rate limiting in Redis on authentication (`/auth/login`, `/auth/register`), holds (`/appointments/hold`), and bookings (`/appointments`).
+- **Input Validation & Sanitization**: All incoming payloads and query parameters are strictly validated using Zod schemas (UUID format, date strings, symptom length 1–4000 characters, working hour ranges, slot durations 15/30/60m).
+- **Rate Limiting**: Sliding-window rate limiting in Redis on authentication (`/auth/login`, `/auth/register`), holds (`/appointments/hold`), bookings (`/appointments`), and calendar integration (`/calendar/*`).
 - **AI Prompt Injection Defense**: Patient symptom input is treated strictly as untrusted user data. The AI system instructions remain authoritative, and prompt injection attempts cannot override formatting, trigger commands, or suppress medical disclaimers.
 - **Medical Safety Boundary**: AI output is strictly non-diagnostic and non-prescriptive. Every AI-generated summary includes a mandatory clinical review notice informing clinicians that they retain sole diagnostic authority.
 - **Failure Isolation**: Asynchronous BullMQ queues ensure booking and cancellation transactions succeed independently of AI worker, email provider, or Google Calendar API availability.
-- **Secret Management**: Environment variables (.env) are git-ignored. Local Docker credentials and demo seed passwords are for development only.
+- **Structured Logging & Observability**: Correlation IDs (`X-Request-Id`) attached to every request. Logs output safe JSON records without passwords, tokens, or sensitive patient symptoms.
+- **Security Headers**: Strict Helmet configuration enforcing Content Security Policy (`frameguard: deny`, `objectSrc: none`), Referrer Policy, and strict origin validation on state-changing API requests.
 
 ## Practical Threat Model & Mitigations
 

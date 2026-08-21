@@ -62,7 +62,7 @@ apiRouter.put('/admin/doctors/:doctorId/working-hours', requireAuth, requireRole
 apiRouter.put('/admin/doctors/:doctorId/leave-days', requireAuth, requireRole('ADMIN'), asyncRoute(async (request, response) => { const doctorId = uuid.parse(request.params.doctorId); const leaveDays = z.array(z.object({ leaveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(300).optional() })).max(365).parse(request.body.leaveDays); await prisma.$transaction(async (tx) => { const doctor = await tx.doctorProfile.findUnique({ where: { id: doctorId } }); if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor not found.'); await tx.leaveDay.deleteMany({ where: { doctorId } }); if (leaveDays.length) await tx.leaveDay.createMany({ data: leaveDays.map((item) => ({ doctorId, leaveDate: parseDate(item.leaveDate), reason: item.reason })) }); }); await audit(request.auth!.userId, 'LEAVE_DAYS_UPDATE', 'DoctorProfile', doctorId); response.json({ leaveDays }); }));
 
 // Calendar OAuth & Management
-apiRouter.get('/calendar/oauth/url', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+apiRouter.get('/calendar/oauth/url', requireAuth, requireRole('DOCTOR'), rateLimit('oauth_url', 10, 300), asyncRoute(async (request, response) => {
   const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
   if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
   const state = randomBytes(24).toString('hex');
@@ -73,7 +73,7 @@ apiRouter.get('/calendar/oauth/url', requireAuth, requireRole('DOCTOR'), asyncRo
   response.json({ url: googleUrl, state, provider: process.env.CALENDAR_PROVIDER || 'mock' });
 }));
 
-apiRouter.get('/calendar/oauth/callback', asyncRoute(async (request, response) => {
+apiRouter.get('/calendar/oauth/callback', rateLimit('oauth_callback', 20, 300), asyncRoute(async (request, response) => {
   const { code, state } = request.query as { code?: string; state?: string };
   if (!state) throw new ApiError(400, 'INVALID_OAUTH_STATE', 'Missing OAuth state parameter.');
   const rawState = await redis.get(`oauth_state:${state}`);
@@ -132,7 +132,7 @@ apiRouter.get('/calendar/oauth/callback', asyncRoute(async (request, response) =
   response.redirect(`${env.FRONTEND_URL}/doctor?calendar=connected`);
 }));
 
-apiRouter.post('/calendar/connect-mock', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+apiRouter.post('/calendar/connect-mock', requireAuth, requireRole('DOCTOR'), rateLimit('calendar_connect', 10, 300), asyncRoute(async (request, response) => {
   const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
   if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
   const integration = await prisma.calendarIntegration.upsert({
@@ -144,7 +144,7 @@ apiRouter.post('/calendar/connect-mock', requireAuth, requireRole('DOCTOR'), asy
   response.json({ connected: true, provider: 'mock', integrationId: integration.id });
 }));
 
-apiRouter.post('/calendar/disconnect', requireAuth, requireRole('DOCTOR'), asyncRoute(async (request, response) => {
+apiRouter.post('/calendar/disconnect', requireAuth, requireRole('DOCTOR'), rateLimit('calendar_disconnect', 10, 300), asyncRoute(async (request, response) => {
   const doctor = await prisma.doctorProfile.findUnique({ where: { userId: request.auth!.userId } });
   if (!doctor) throw new ApiError(404, 'NOT_FOUND', 'Doctor profile not found.');
   await prisma.calendarIntegration.deleteMany({ where: { doctorId: doctor.id } });
